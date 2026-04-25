@@ -13,10 +13,14 @@ REQUIRED_FIELDS: dict[str, set[str]] = {
         "p95_lifetime_ms",
         "birth_rate",
         "death_rate",
+        "calibrated",
+        "calibration_id",
+        "bubbles",
     },
     "bubble.lifecycle.end": {"track_id", "lifetime_ms"},
     "track.alert": {"frame_id", "message"},
     "pipeline.error": {"error_code", "message", "stage"},
+    "pipeline.cancel": {"task_id", "status", "cancel_reason", "cancelled_at", "stage"},
 }
 
 

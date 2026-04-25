@@ -27,3 +27,6 @@ jobs:
 
       - name: Run fast tests
         run: uv run pytest
+
+      - name: Run real video regression
+        run: uv run pytest -q tests/test_pipeline_real_video_regression.py

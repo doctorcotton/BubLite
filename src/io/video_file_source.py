@@ -15,6 +15,7 @@ class VideoFileSource(FrameSource):
     source_id: str
     start_frame: int = 0
     max_frames: int | None = None
+    session_id: str | None = None
     _capture: Any | None = field(default=None, init=False)
     _next_frame_id: int = field(default=0, init=False)
     _frames_read: int = field(default=0, init=False)
@@ -24,6 +25,11 @@ class VideoFileSource(FrameSource):
             raise PipelineError(
                 ErrorCode.CONTRACT_VIOLATION,
                 PipelineErrorContext(stage="video.open", message="source_id is required"),
+            )
+        if self.session_id is not None and not self.session_id:
+            raise PipelineError(
+                ErrorCode.CONTRACT_VIOLATION,
+                PipelineErrorContext(stage="video.open", source_id=self.source_id, message="session_id must be non-empty when set"),
             )
         if self.start_frame < 0:
             raise PipelineError(
@@ -74,7 +80,7 @@ class VideoFileSource(FrameSource):
         if self.max_frames is not None and self._frames_read >= self.max_frames:
             raise PipelineError(
                 ErrorCode.EMPTY_INPUT,
-                PipelineErrorContext(stage="video.read", source_id=self.source_id, message="max_frames reached"),
+                PipelineErrorContext(stage="video.read", source_id=self.source_id, frame_id=self._next_frame_id, message="max_frames reached"),
             )
 
         ok, image = self._capture.read()
@@ -95,6 +101,7 @@ class VideoFileSource(FrameSource):
             timestamp=ts_ms / 1000.0,
             source_id=self.source_id,
             image=image,
+            session_id=self.session_id,
         )
         frame.validate()
         self._next_frame_id += 1
@@ -114,6 +121,7 @@ class VideoFileSource(FrameSource):
             )
         return {
             "source_id": self.source_id,
+            "session_id": self.session_id,
             "video_path": str(self.video_path),
             "start_frame": self.start_frame,
             "max_frames": self.max_frames,

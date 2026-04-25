@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Callable
 
 from src.core.contracts import Event
 from src.core.errors import ErrorCode, PipelineError, PipelineErrorContext
@@ -19,6 +20,10 @@ class PipelineRunReport:
     last_frame_id: int | None
 
 
+class PipelineCancelled(RuntimeError):
+    pass
+
+
 @dataclass(slots=True)
 class VideoPipelineRunner:
     source: FrameSource
@@ -27,7 +32,7 @@ class VideoPipelineRunner:
     counter: RealtimeCounter
     bus: InMemoryEventBus
 
-    def run(self, max_frames: int | None = None) -> PipelineRunReport:
+    def run(self, max_frames: int | None = None, should_cancel: Callable[[], bool] | None = None) -> PipelineRunReport:
         if max_frames is not None and max_frames <= 0:
             raise PipelineError(
                 ErrorCode.CONTRACT_VIOLATION,
@@ -42,10 +47,14 @@ class VideoPipelineRunner:
         self.source.open()
         try:
             while True:
+                if should_cancel is not None and should_cancel():
+                    raise PipelineCancelled("cancel requested before reading next frame")
                 if max_frames is not None and frames_processed >= max_frames:
                     break
                 frame = self.source.read()
                 last_frame_id = frame.frame_id
+                if should_cancel is not None and should_cancel():
+                    raise PipelineCancelled("cancel requested after frame read")
                 detections = self.infer_engine.infer(frame)
                 detections_total += len(detections)
                 tracks = self.tracker.update(detections, frame)
@@ -55,6 +64,13 @@ class VideoPipelineRunner:
                     self.bus.publish(event)
                     events_published += 1
                 frames_processed += 1
+                if should_cancel is not None and should_cancel():
+                    raise PipelineCancelled("cancel requested after frame processed")
+        except PipelineCancelled as exc:
+            raise PipelineError(
+                ErrorCode.PIPELINE_STAGE_FAILED,
+                PipelineErrorContext(stage="pipeline.cancel", frame_id=last_frame_id, message=str(exc)),
+            ) from exc
         except PipelineError as exc:
             error_event = Event(
                 event_type="pipeline.error",

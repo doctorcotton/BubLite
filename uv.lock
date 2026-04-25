@@ -71,7 +71,7 @@ ml = [
 requires-dist = [
     { name = "fastapi", specifier = ">=0.115.0" },
     { name = "httpx", specifier = ">=0.27.0" },
-    { name = "ultralytics", specifier = ">=8.3.0" },
+    { name = "ultralytics", specifier = "==8.4.41" },
     { name = "uvicorn", specifier = ">=0.30.0" },
 ]
 
@@ -79,7 +79,7 @@ requires-dist = [
 dev = [{ name = "pytest", specifier = ">=8.2.0" }]
 ml = [
     { name = "sam-2", git = "https://github.com/facebookresearch/sam2.git" },
-    { name = "torch", specifier = ">=2.3.0" },
+    { name = "torch", specifier = ">=2.3.1" },
     { name = "torchvision", specifier = ">=0.18.0" },
 ]
 
@@ -462,7 +462,7 @@ name = "exceptiongroup"
 version = "1.3.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "typing-extensions", marker = "python_full_version < '3.13'" },
+    { name = "typing-extensions", marker = "python_full_version < '3.11'" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/50/79/66800aadf48771f6b62f7eb014e352e5d06856655206165d775e675a02c9/exceptiongroup-1.3.1.tar.gz", hash = "sha256:8b412432c6055b0b7d14c310000ae93352ed6754f70fa8f7c34141f91c4e3219", size = 30371, upload-time = "2025-11-21T23:01:54.787Z" }
 wheels = [

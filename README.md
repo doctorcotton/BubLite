@@ -30,7 +30,7 @@
 
 主要模型依赖（单独分组安装）：
 
-- `torch`
+- `torch>=2.3.1`
 - `torchvision`
 - `sam2`（官方仓库安装）
 
@@ -64,6 +64,12 @@ uv run python scripts/check_env.py
 ```
 
 校验脚本会逐项检查 `python/torch/ultralytics/sam2`。任一依赖缺失或导入失败即返回非零退出码，不兜底、不静默。
+
+额外说明（SAM2 large 必须满足）：
+
+- `torch` 版本必须 `>=2.3.1`
+- `CUDA` 必须可用（不支持 CPU 静默降级）
+- `sam2._C` 扩展必须可导入（若失败请在 `sam2` 源码目录执行 `python setup.py build_ext --inplace`）
 
 ### 3.4 一键开发启动（Windows PowerShell）
 
@@ -114,6 +120,21 @@ uv run uvicorn src.service.app:app --host 0.0.0.0 --port 8000 --reload
 - `POST /events`
 - `WS /ws/events`
 
+WS 事件流约定（统一审计）：
+
+- 服务端会主动推送增量事件，客户端无需先发送文本才可接收。
+- 每条 WS 事件都包含协议元字段：`event_id`（严格递增）、`published_at`（UTC 时间戳）、`dedupe_key`（服务端幂等键）。
+- 服务端支持基于 `cursor`（最后已消费的 `event_id`）的断点续传：仅下发 `event_id > cursor` 的事件。
+- 连接参数：
+  - 兼容模式（默认）：`/ws/events?mode=compat[&cursor=N]`，适配旧客户端并提供新字段。
+  - 严格模式：`/ws/events?mode=strict&cursor=N`，要求显式游标；可发送 `{"ack_event_id": N}` 进行游标确认。
+- 严格模式下，非法 `mode/cursor/ack_event_id` 会直接关闭连接（协议错误），不做静默兜底。
+- 任务取消后会连续发布两条事件：
+  - `pipeline.error`（`stage=pipeline.cancel`，用于统一错误审计流）
+  - `pipeline.cancel`（用于显式表达取消状态）
+- `pipeline.cancel` 负载字段：`task_id`、`status`、`cancel_reason`、`cancelled_at`、`stage`。
+- 建议前端优先按 `event_id` 做游标续传、按 `dedupe_key` 做幂等去重；旧逻辑可作为兼容回退。
+
 ## 4. 备选：pip + venv
 
 ```bash
@@ -131,9 +152,11 @@ uvicorn src.service.app:app --host 0.0.0.0 --port 8000 --reload
 ```text
 src/
   core/      # 契约、错误码、抽象接口
+  io/        # 视频文件输入（FrameSource 实现）
   data/      # 伪标注生成与复核
   train/     # 模型基准与选择
   infer/     # 跟踪、计数、重叠修正、性质统计
+  pipeline/  # 视频推理闭环编排
   service/   # 事件总线、API、契约校验、展示快照
   deploy/    # FP16/INT8 优化评估
   eval/      # 计数评估指标
@@ -168,6 +191,13 @@ uv sync --group dev --group ml
 - 确认本机 `git` 可用
 - 重试 `uv sync --group ml`
 
+如首次安装 SAM2 后报原生扩展导入错误，请执行：
+
+```bash
+cd sam2
+python setup.py build_ext --inplace
+```
+
 ### 8.2 如何确认已安装
 
 ```bash
@@ -177,16 +207,118 @@ uv run python scripts/check_env.py
 
 只要有任一模块无法导入，`check_env.py` 会直接失败并打印缺失项。
 
+### 8.3 视频闭环运行（YOLO + Tracker + Counter，异步任务）
+
+服务启动：
+
+```bash
+uv run uvicorn src.service.app:app --host 0.0.0.0 --port 8000 --reload
+```
+
+提交一次视频文件闭环任务（非阻塞）：
+
+```bash
+curl -X POST "http://127.0.0.1:8000/pipeline/video/run" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "video_path": "E:/data/demo.mp4",
+    "model_path": "E:/models/yolo-seg.pt",
+    "source_id": "cam-1",
+    "start_frame": 0,
+    "max_frames": 200,
+    "conf_threshold": 0.25,
+    "iou_threshold": 0.45
+  }'
+```
+
+返回示例（接口立即返回）：
+
+```json
+{"ok": true, "task_id": "8b5f...2f2a", "status": "queued"}
+```
+
+按 `task_id` 查询任务状态：
+
+```bash
+curl "http://127.0.0.1:8000/pipeline/video/status/8b5f...2f2a"
+```
+
+查询最近任务历史：
+
+```bash
+curl "http://127.0.0.1:8000/pipeline/video/history?limit=20"
+curl "http://127.0.0.1:8000/pipeline/video/history?limit=20&status=failed"
+```
+
+取消任务（`queued` 立即取消，`running` 协作取消）：
+
+```bash
+curl -X POST "http://127.0.0.1:8000/pipeline/video/cancel/8b5f...2f2a" \
+  -H "Content-Type: application/json" \
+  -d '{"reason":"manual stop"}'
+```
+
+兼容状态入口（最新任务快照）：
+
+```bash
+curl "http://127.0.0.1:8000/pipeline/video/status"
+```
+
+说明：
+
+- `model_path` 必须是可读取的本地模型文件，缺失会直接失败。
+- 当前推理适配要求分割掩码输出；若模型仅返回检测框会直接失败（不做静默降级）。
+- 任务状态流转：`queued -> running -> succeeded|failed|cancelled`，失败详情包含 `error_code/stage/frame_id/message`。
+- 协作取消语义：`running` 任务不会被强制杀线程，而是在帧处理检查点尽快安全退出并落为 `cancelled`。
+- 提交保护：当 `running + queued` 达到 `max_workers + max_queue_size` 时，`/pipeline/video/run` 返回 `429`，并携带 `TASK_QUEUE_FULL`。
+- 读取到视频尾、坏帧、模型推理异常都会显式失败并记录在任务错误字段，同时发布 `pipeline.error` 事件。
+
+### 8.4 SAM2 large 标注任务（首帧提示 + 视频传播）
+
+SAM2 路由用于高质量回标/标注，默认强制 `CUDA`，不支持 CPU 兜底。
+
+```bash
+curl -X POST "http://127.0.0.1:8000/pipeline/video/run" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "video_path": "E:/data/bubbles.mp4",
+    "infer_backend": "sam2",
+    "sam2_model_cfg": "E:/models/sam2/sam2.1_hiera_l.yaml",
+    "sam2_checkpoint": "E:/models/sam2/sam2.1_hiera_large.pt",
+    "sam2_prompt_points": [[210.0, 350.0]],
+    "sam2_prompt_labels": [1],
+    "sam2_obj_id": 1,
+    "sam2_device": "cuda",
+    "source_id": "cam-1",
+    "start_frame": 0,
+    "max_frames": 200
+  }'
+```
+
+参数约束（fail-fast）：
+
+- `infer_backend` 仅允许 `yolo` 或 `sam2`
+- 当 `infer_backend=sam2` 时，`sam2_model_cfg/sam2_checkpoint/sam2_prompt_points/sam2_prompt_labels` 必填
+- `sam2_device` 必须是 `cuda`
+- 首帧提示参数与标签数量不一致会直接失败
+
+### 8.5 线上与回标闭环建议
+
+- 线上实时推理主链路使用 `YOLO-seg`
+- 将低置信度、高重叠、异常轨迹帧打入疑难样本池
+- 疑难样本通过 `SAM2 large` 回标后重新进入训练集
+- 训练回归不达标时禁止替换线上模型（不静默放行）
+
 ## 9. CI 双层门禁（Fast + ML）
 
 - `ci-fast`（快速门禁）
   - 触发：`pull_request`、`push`
   - 依赖：`uv sync --group dev`
-  - 执行：`uv run pytest`
+  - 执行：`uv run pytest` + `uv run pytest -q tests/test_pipeline_real_video_regression.py`
   - 目标：给 PR 提供更快反馈
 - `ci-ml`（重依赖门禁）
   - 触发：关键路径变更的 `pull_request` + `workflow_dispatch` 手动触发
-  - 路径：`pyproject.toml`、`scripts/**`、`src/infer/**`、`src/train/**`、`tests/**`
+  - 路径：`pyproject.toml`、`scripts/**`、`src/io/**`、`src/infer/**`、`src/pipeline/**`、`src/service/**`、`src/train/**`、`tests/**`、`tests/fixtures/videos/**`
   - 依赖：`uv sync --group dev --group ml`
   - 执行：`uv run python scripts/check_env.py` + `uv run pytest`
   - 目标：对 ML 依赖和环境完整性做严格校验

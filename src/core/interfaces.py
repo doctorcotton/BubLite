@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 
-from .contracts import Detection, Event, Frame, TrackState
+from .contracts import Calibration, Detection, Event, Frame, TrackState
 
 
 class FrameSource(ABC):
@@ -32,3 +32,11 @@ class Tracker(ABC):
 class Publisher(ABC):
     @abstractmethod
     def publish(self, event: Event) -> None: ...
+
+
+class CalibrationRepository(ABC):
+    @abstractmethod
+    def save(self, calibration: Calibration) -> None: ...
+
+    @abstractmethod
+    def get_latest(self, source_id: str, session_id: str | None = None) -> Calibration | None: ...

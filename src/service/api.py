@@ -31,3 +31,21 @@ class ApiService:
             "last_report": state.get("last_report"),
             "last_error": state.get("last_error"),
         }
+
+    def get_pipeline_task_status(self, task: dict | None) -> dict:
+        if task is None:
+            return {"ready": False, "message": "task not found"}
+        return {"ready": True, "task": task}
+
+    def get_pipeline_task_history(self, tasks: list[dict]) -> dict:
+        return {"items": tasks, "total": len(tasks)}
+
+    def get_cancel_response(self, task: dict) -> dict:
+        return {
+            "ok": True,
+            "task_id": task["task_id"],
+            "status": task["status"],
+            "cancel_requested": bool(task.get("cancel_requested")),
+            "cancel_reason": task.get("cancel_reason"),
+            "cancelled_at": task.get("cancelled_at"),
+        }

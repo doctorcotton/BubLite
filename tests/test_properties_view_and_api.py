@@ -16,6 +16,9 @@ def test_property_snapshot_and_query() -> None:
             "p95_lifetime_ms": 200.0,
             "birth_rate": 2,
             "death_rate": 1,
+            "calibrated": False,
+            "calibration_id": None,
+            "bubbles": [],
         },
     )
     bus.publish(event)
