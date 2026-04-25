@@ -34,6 +34,10 @@ pip-wheel-metadata/
 .ipynb_checkpoints/
 *.log
 
+# Local datasets and annotation exports
+/data/
+tests/fixtures/videos/20260425-144827.mp4
+
 # IDE/editor files
 .idea/
 .vscode/

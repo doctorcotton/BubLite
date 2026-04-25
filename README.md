@@ -309,6 +309,49 @@ curl -X POST "http://127.0.0.1:8000/pipeline/video/run" \
 - 疑难样本通过 `SAM2 large` 回标后重新进入训练集
 - 训练回归不达标时禁止替换线上模型（不静默放行）
 
+### 8.6 三人气泡标注流程（CVAT + SAM + COCO）
+
+推荐使用 CVAT 建立气泡实例分割项目，标签先只保留 `bubble`。SAM/SAM2 只做预分割提效，所有 mask 必须经人工修边和复核后才能进入训练集。
+
+协作规则：
+
+- A、B 两人各负责约 45% 主标；C 负责约 10% 难例标注、规则维护和批次抽检。
+- 每批至少抽检 15% 图片，优先抽检高密度、贴边、粘连、低对比度样本。
+- 最小面积阈值默认 `16 px^2`；低于阈值的目标不进入训练 COCO。
+- 边缘截断气泡只标可见部分；重叠气泡按可见边界拆成独立实例。
+- 模糊到无法判断边界的样本进入人工 review，不强行猜。
+
+CVAT 导出格式以 COCO instance segmentation 为唯一源格式；如训练需要 YOLO-seg，应从 COCO 生成，不反向维护两套真值。
+
+导出后先运行仓库校验：
+
+```bash
+uv run python scripts/validate_coco_annotations.py E:/data/bubbles/annotations.json --image-root E:/data/bubbles/images
+```
+
+校验会 fail-fast 检查 JSON 结构、图片路径、类别、空 mask、过小 mask，并输出每张图的实例数量、面积分布和覆盖率统计，用于优先暴露标注偏差。
+
+视频先抽帧生成 CVAT 初始包：
+
+```bash
+uv run python scripts/prepare_cvat_video_annotations.py tests/fixtures/videos/20260425-144827.mp4 --output-dir data/cvat/20260425-144827 --every-n-frames 30
+```
+
+然后执行 SAM2 图像级预标注（默认强制 GPU 和 sam2 可用）：
+
+```bash
+uv run python scripts/preannotate_cvat_frames_sam2.py data/cvat/20260425-144827 --min-area 16 --max-area-ratio 0.75
+```
+
+可通过以下方式提供 SAM2 权重路径（二选一）：
+
+- 命令行参数：`--model-cfg-path <sam2_yaml> --checkpoint-path <sam2_pt>`
+- 环境变量：`SAM2_MODEL_CFG_PATH`、`SAM2_CHECKPOINT_PATH`
+
+若未提供路径、`torch/sam2` 导入失败或 CUDA 不可用，脚本会直接失败并打印明确错误，不会静默生成空标注。
+
+输出目录包含 `images/`、`annotations.coco.json`、`manifest.json` 和 `sam2_preannotate_report.json`。其中 `annotations.coco.json` 为 SAM2 初版，导入 CVAT 后仍需人工修正。
+
 ## 9. CI 双层门禁（Fast + ML）
 
 - `ci-fast`（快速门禁）
