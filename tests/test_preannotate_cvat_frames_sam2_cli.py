@@ -48,6 +48,8 @@ def test_cli_parses_args_and_runs_preannotate(tmp_path: Path, monkeypatch) -> No
         [
             "preannotate_cvat_frames_sam2.py",
             str(dataset_dir),
+            "--mode",
+            "auto-mask",
             "--min-area",
             "20",
             "--max-area-ratio",
@@ -56,6 +58,16 @@ def test_cli_parses_args_and_runs_preannotate(tmp_path: Path, monkeypatch) -> No
             "0.88",
             "--points-per-side",
             "24",
+            "--min-bubble-area",
+            "12",
+            "--max-bubble-area",
+            "3000",
+            "--min-circularity",
+            "0.35",
+            "--candidate-threshold",
+            "8",
+            "--max-candidates-per-image",
+            "250",
         ],
     )
 
@@ -65,7 +77,13 @@ def test_cli_parses_args_and_runs_preannotate(tmp_path: Path, monkeypatch) -> No
     assert called["model_cfg_path"] == cfg
     assert called["checkpoint_path"] == ckpt
     policy = called["policy"]
+    assert policy.mode == "auto-mask"
     assert policy.min_area == 20
     assert policy.max_area_ratio == 0.7
     assert policy.stability_threshold == 0.88
     assert policy.points_per_side == 24
+    assert policy.min_bubble_area == 12
+    assert policy.max_bubble_area == 3000
+    assert policy.min_circularity == 0.35
+    assert policy.candidate_threshold == 8
+    assert policy.max_candidates_per_image == 250
